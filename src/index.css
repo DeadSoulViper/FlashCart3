@@ -1,0 +1,83 @@
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html.light {
+    color-scheme: light;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: 'Manrope', sans-serif;
+    background: #020617;
+  }
+
+  html.light body {
+    background: #f7f1e8;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: 'Sora', sans-serif;
+    letter-spacing: -0.02em;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+}
+
+@layer components {
+  .primary-button {
+    @apply inline-flex items-center justify-center gap-2 rounded-2xl border border-cyan-400/30 bg-cyan-400 px-5 py-3 font-semibold text-slate-950 transition hover:-translate-y-0.5 hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  html.light .primary-button {
+    @apply border-amber-400/40 bg-slate-900 text-white hover:bg-slate-800;
+  }
+
+  .secondary-button {
+    @apply inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-white/5 px-5 py-3 font-medium text-slate-100 transition hover:border-cyan-400/30 hover:bg-cyan-400/10;
+  }
+
+  html.light .secondary-button {
+    @apply border-amber-200 bg-[#fffaf2] text-slate-800 hover:-translate-y-0.5 hover:border-amber-400/60 hover:bg-white;
+  }
+
+  .auth-input {
+    @apply w-full rounded-2xl border border-white/10 bg-slate-900/80 px-4 py-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-cyan-400/40 focus:ring-2 focus:ring-cyan-400/20;
+  }
+
+  html.light .auth-input {
+    @apply border-amber-200 bg-white text-slate-900 placeholder:text-slate-500 shadow-sm shadow-amber-100/70 focus:border-amber-500/70 focus:ring-amber-500/15;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+}
+
+#root {
+  min-height: 100vh;
+}
