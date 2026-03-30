@@ -834,6 +834,7 @@ export function AppProvider({ children }) {
               name: 'FlashCart',
               description: `FlashCart session ${activeSession.id}`,
               order_id: data.orderId,
+              image: `${window.location.origin}/favicon.ico`,
               prefill: {
                 name: data.prefill?.name,
                 email: data.prefill?.email,
@@ -844,7 +845,15 @@ export function AppProvider({ children }) {
                 item_count: String(checkoutItemCount),
               },
               theme: { color: '#22d3ee' },
+              config: {
+                display: {
+                  language: 'en',
+                },
+              },
               modal: {
+                backdropclose: false,
+                escape: true,
+                handleback: true,
                 ondismiss: () => {
                   setLoading((current) => ({ ...current, checkout: false }))
                   toast.message('Razorpay checkout closed')
