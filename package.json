@@ -12,11 +12,13 @@
     "import:barcode-dataset": "node scripts/import-barcode-image-dataset.mjs"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "^0.10.34",
     "@supabase/supabase-js": "^2.100.1",
     "framer-motion": "^12.38.0",
     "html5-qrcode": "^2.3.8",
     "lucide-react": "^1.6.0",
     "qrcode.react": "^4.2.0",
+    "razorpay": "^2.9.6",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-router-dom": "^7.13.2",

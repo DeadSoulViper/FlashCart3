@@ -1,3 +1,5 @@
+import { SCANNER_SAMPLE_PRODUCTS } from '../data/scannerSamples'
+
 export const APP_NAME = 'FlashCart'
 export const RAZORPAY_KEY_ID = import.meta.env.VITE_RAZORPAY_KEY_ID || ''
 export const isRazorpayConfigured = Boolean(RAZORPAY_KEY_ID)
@@ -57,4 +59,5 @@ export const DEMO_PRODUCTS = [
     image_url:
       'https://images.unsplash.com/photo-1574226516831-e1dff420e37f?auto=format&fit=crop&w=900&q=80',
   },
+  ...SCANNER_SAMPLE_PRODUCTS,
 ]

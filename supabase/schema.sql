@@ -280,6 +280,58 @@ begin
 end;
 $$;
 
+create or replace function public.create_active_shopping_session()
+returns public.shopping_sessions
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  auth_user_row auth.users;
+  existing_session public.shopping_sessions;
+  created_session public.shopping_sessions;
+begin
+  if auth.uid() is null then
+    raise exception 'You must be signed in to create a shopping session';
+  end if;
+
+  select *
+  into auth_user_row
+  from auth.users
+  where id = auth.uid();
+
+  if auth_user_row.id is null then
+    raise exception 'Authenticated user not found';
+  end if;
+
+  insert into public.profiles (id, full_name, phone)
+  values (
+    auth_user_row.id,
+    coalesce(auth_user_row.raw_user_meta_data ->> 'full_name', auth_user_row.email),
+    auth_user_row.raw_user_meta_data ->> 'phone'
+  )
+  on conflict (id) do nothing;
+
+  select *
+  into existing_session
+  from public.shopping_sessions
+  where user_id = auth.uid()
+    and status = 'ACTIVE'
+  order by created_at desc
+  limit 1;
+
+  if existing_session.id is not null then
+    return existing_session;
+  end if;
+
+  insert into public.shopping_sessions (user_id, status)
+  values (auth.uid(), 'ACTIVE')
+  returning * into created_session;
+
+  return created_session;
+end;
+$$;
+
 create or replace function public.sync_session_totals()
 returns trigger
 language plpgsql

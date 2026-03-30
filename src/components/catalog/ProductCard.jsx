@@ -4,9 +4,10 @@ import { formatCurrency } from '../../lib/format'
 
 export default function ProductCard({ product, onAdd, onSubscribe }) {
   const { isDark } = useTheme()
-  const metadata = product.metadata || {}
-  const comparePrice = Number(metadata.compare_price || metadata.market_price || metadata.mrp || product.price || 0)
-  const savings = Math.max(comparePrice - Number(product.price || 0), 0)
+  const safeProduct = product || {}
+  const metadata = safeProduct.metadata || {}
+  const comparePrice = Number(metadata.compare_price || metadata.market_price || metadata.mrp || safeProduct.price || 0)
+  const savings = Math.max(comparePrice - Number(safeProduct.price || 0), 0)
   const locationLabel = [metadata.store_name, metadata.zone, metadata.aisle, metadata.shelf ? `Shelf ${metadata.shelf}` : '']
     .filter(Boolean)
     .join(' / ')
@@ -15,10 +16,10 @@ export default function ProductCard({ product, onAdd, onSubscribe }) {
     <div className={`group overflow-hidden rounded-[2rem] transition duration-300 hover:-translate-y-1 ${isDark ? 'border border-white/10 bg-slate-950/65 hover:border-cyan-400/20' : 'border border-amber-200 bg-[#fffaf4] shadow-[0_18px_50px_rgba(180,83,9,0.10)] hover:border-amber-400/60 hover:shadow-[0_24px_60px_rgba(180,83,9,0.16)]'}`}>
       <div className={`aspect-[4/3] overflow-hidden ${isDark ? 'bg-slate-900' : 'bg-[linear-gradient(135deg,_#fde7c7,_#d7f1f7)]'}`}>
         {product.image_url ? (
-          <img src={product.image_url} alt={product.name} className="h-full w-full object-cover transition duration-500 group-hover:scale-105" />
+          <img src={safeProduct.image_url} alt={safeProduct.name} className="h-full w-full object-cover transition duration-500 group-hover:scale-105" />
         ) : (
           <div className={`flex h-full items-center justify-center text-3xl ${isDark ? 'bg-gradient-to-br from-cyan-500/20 to-emerald-500/10' : 'bg-[radial-gradient(circle_at_top,_rgba(255,255,255,0.7),_transparent_40%),linear-gradient(135deg,_#fde7c7,_#d7f1f7)] text-slate-900'}`}>
-            {product.name?.[0]}
+            {safeProduct.name?.[0] || '?'}
           </div>
         )}
       </div>
@@ -26,14 +27,14 @@ export default function ProductCard({ product, onAdd, onSubscribe }) {
       <div className="space-y-4 p-5">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-xs uppercase tracking-[0.25em] text-cyan-300">{product.category}</p>
-            <h3 className={`mt-2 text-xl font-semibold ${isDark ? 'text-white' : 'text-slate-900'}`}>{product.name}</h3>
+            <p className="text-xs uppercase tracking-[0.25em] text-cyan-300">{safeProduct.category || 'Uncategorized'}</p>
+            <h3 className={`mt-2 text-xl font-semibold ${isDark ? 'text-white' : 'text-slate-900'}`}>{safeProduct.name || 'Unnamed product'}</h3>
           </div>
-          <span className={`rounded-full px-3 py-1 text-xs ${product.stock <= 0 ? 'border border-rose-300 bg-rose-50 text-rose-600' : isDark ? 'border border-white/10 text-slate-300' : 'border border-amber-200 bg-white/70 text-slate-700'}`}>
-            {product.stock <= 0 ? 'Out of stock' : `${product.stock} in stock`}
+          <span className={`rounded-full px-3 py-1 text-xs ${safeProduct.stock <= 0 ? 'border border-rose-300 bg-rose-50 text-rose-600' : isDark ? 'border border-white/10 text-slate-300' : 'border border-amber-200 bg-white/70 text-slate-700'}`}>
+            {safeProduct.stock <= 0 ? 'Out of stock' : `${safeProduct.stock || 0} in stock`}
           </span>
         </div>
-        <p className={`text-sm leading-6 ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>{product.description}</p>
+        <p className={`text-sm leading-6 ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>{safeProduct.description || 'No description available.'}</p>
 
         <div className="flex flex-wrap gap-2 text-xs">
           {savings > 0 ? (
@@ -55,22 +56,22 @@ export default function ProductCard({ product, onAdd, onSubscribe }) {
         <div className="grid gap-3">
           <div className="min-w-0">
             <p className={`text-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Barcode</p>
-            <p className={`break-all font-mono text-sm ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>{product.barcode}</p>
+            <p className={`break-all font-mono text-sm ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>{safeProduct.barcode || 'N/A'}</p>
           </div>
           <div className="text-left">
-            <p className={`text-2xl font-semibold ${isDark ? 'text-white' : 'text-slate-900'}`}>{formatCurrency(product.price)}</p>
-            {comparePrice > Number(product.price || 0) ? (
+            <p className={`text-2xl font-semibold ${isDark ? 'text-white' : 'text-slate-900'}`}>{formatCurrency(safeProduct.price)}</p>
+            {comparePrice > Number(safeProduct.price || 0) ? (
               <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Market avg {formatCurrency(comparePrice)}</p>
             ) : null}
           </div>
         </div>
         <div className="grid gap-3">
-          <button type="button" onClick={() => onAdd(product)} className="secondary-button w-full justify-center whitespace-nowrap">
+          <button type="button" onClick={() => onAdd(safeProduct)} className="secondary-button w-full justify-center whitespace-nowrap">
             <PackagePlus size={18} />
             <span>Add to cart</span>
           </button>
           {onSubscribe ? (
-            <button type="button" onClick={() => onSubscribe(product)} className="secondary-button w-full justify-center whitespace-nowrap">
+            <button type="button" onClick={() => onSubscribe(safeProduct)} className="secondary-button w-full justify-center whitespace-nowrap">
               <RefreshCcw size={16} />
               <span>Subscribe</span>
             </button>

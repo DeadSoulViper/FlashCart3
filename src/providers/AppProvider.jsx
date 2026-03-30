@@ -1,6 +1,7 @@
 import { createContext, startTransition, useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { demoCartItems, demoNotifications, demoOrders, demoSession, demoWallet } from '../data/demo'
+import { LEGACY_SCANNER_SAMPLE_ID_MAP, SCANNER_SAMPLE_PRODUCTS } from '../data/scannerSamples'
 import {
   buildAchievements,
   buildAnalytics,
@@ -22,7 +23,7 @@ import {
 } from '../lib/advanced'
 import { DEMO_PRODUCTS, RAZORPAY_KEY_ID, SESSION_STATUS, isRazorpayConfigured } from '../lib/config'
 import { loadRazorpayScript } from '../lib/razorpay'
-import { isSupabaseConfigured, supabase } from '../lib/supabase'
+import { isSupabaseConfigured, supabase, supabaseAnonKey, supabaseUrl } from '../lib/supabase'
 import { useAuth } from '../hooks/useAuth'
 
 export const AppContext = createContext(null)
@@ -64,6 +65,154 @@ function appendUniqueById(items = []) {
   })
 }
 
+function mergeScannerSampleProducts(items = []) {
+  const seenBarcodes = new Set(items.map((item) => normalizeBarcode(item?.barcode)))
+  return [
+    ...items,
+    ...SCANNER_SAMPLE_PRODUCTS.filter((sample) => !seenBarcodes.has(normalizeBarcode(sample.barcode))),
+  ]
+}
+
+function isBuiltinScannerSampleProduct(product) {
+  return Boolean(product?.metadata?.builtin_sample)
+}
+
+function isSyncableOfflineItem(item, remoteIds = []) {
+  if (!item) return false
+  if (!isBuiltinScannerSampleProduct(item.products)) return true
+  return remoteIds.includes(item.product_id)
+}
+
+function migrateLegacyScannerSampleItem(item) {
+  if (!item || typeof item !== 'object') return item
+  const nextProductId = LEGACY_SCANNER_SAMPLE_ID_MAP[item.product_id] || item.product_id
+  const nextProduct =
+    item.products && LEGACY_SCANNER_SAMPLE_ID_MAP[item.products.id]
+      ? SCANNER_SAMPLE_PRODUCTS.find((sample) => sample.id === LEGACY_SCANNER_SAMPLE_ID_MAP[item.products.id]) || item.products
+      : item.products
+
+  if (nextProductId === item.product_id && nextProduct === item.products) {
+    return item
+  }
+
+  return {
+    ...item,
+    id: String(item.id || '').startsWith('offline-') && LEGACY_SCANNER_SAMPLE_ID_MAP[item.product_id]
+      ? `offline-${nextProductId}`
+      : item.id,
+    product_id: nextProductId,
+    products: nextProduct,
+  }
+}
+
+async function getInvokeErrorMessage(error, fallbackMessage) {
+  if (!error) return fallbackMessage
+  if (error?.message && !String(error.message).includes('non-2xx status code')) {
+    return error.message
+  }
+
+  try {
+    const response = error?.context
+    if (response?.json) {
+      const payload = await response.json()
+      if (payload?.error) return payload.error
+      if (payload?.message) return payload.message
+    }
+  } catch {
+    // Ignore parsing failures and fall back to the generic message.
+  }
+
+  return error?.message || fallbackMessage
+}
+
+async function invokeFunctionWithFreshJwt(functionName, payload, fallbackMessage = 'Unable to contact the secure function') {
+  if (!supabase) {
+    throw new Error(fallbackMessage)
+  }
+
+  async function getFreshSession(forceRefresh = false) {
+    let {
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession()
+
+    if (sessionError) throw sessionError
+
+    const expiresSoon = !session?.expires_at || session.expires_at * 1000 <= Date.now() + 60_000
+    if (forceRefresh || expiresSoon) {
+      const refreshResult = await supabase.auth.refreshSession()
+      if (refreshResult.error) throw refreshResult.error
+      session = refreshResult.data.session
+    }
+
+    if (!session?.access_token) {
+      throw new Error('Your login session expired. Please sign in again and retry the payment.')
+    }
+
+    const userCheck = await supabase.auth.getUser(session.access_token)
+    if (userCheck.error || !userCheck.data.user) {
+      throw new Error('Your login session is no longer valid. Please sign in again and retry the payment.')
+    }
+
+    return session
+  }
+
+  async function invokeWithSession(session) {
+    const response = await fetch(`${supabaseUrl}/functions/v1/${functionName}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+        apikey: supabaseAnonKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    })
+
+    let responseBody = null
+    try {
+      responseBody = await response.json()
+    } catch {
+      responseBody = null
+    }
+
+    if (!response.ok) {
+      return {
+        data: null,
+        error: {
+          message: responseBody?.error || responseBody?.message || fallbackMessage,
+          status: response.status,
+        },
+      }
+    }
+
+    return {
+      data: responseBody,
+      error: null,
+    }
+  }
+
+  let session = await getFreshSession(false)
+  let result = await invokeWithSession(session)
+
+  if (result.error) {
+    const initialMessage = await getInvokeErrorMessage(result.error, fallbackMessage)
+    if (String(initialMessage).toLowerCase().includes('invalid jwt')) {
+      session = await getFreshSession(true)
+      result = await invokeWithSession(session)
+    }
+  }
+
+  if (result.error) {
+    const message = await getInvokeErrorMessage(result.error, fallbackMessage)
+    if (String(message).toLowerCase().includes('invalid jwt')) {
+      throw new Error('Your login session is invalid for this Supabase project. Please sign in again and retry the payment.')
+    }
+    throw new Error(message)
+  }
+
+  return result
+}
+
 async function fetchSharedSessionForUser(userId) {
   const { data, error } = await supabase
     .from('shopping_session_members')
@@ -80,6 +229,7 @@ async function fetchSharedSessionForUser(userId) {
 export function AppProvider({ children }) {
   const { user, profile } = useAuth()
   const [products, setProducts] = useState(DEMO_PRODUCTS)
+  const [remoteProductIds, setRemoteProductIds] = useState([])
   const [activeSession, setActiveSession] = useState(isSupabaseConfigured ? null : demoSession)
   const [serverCartItems, setServerCartItems] = useState(isSupabaseConfigured ? [] : demoCartItems)
   const [orders, setOrders] = useState(isSupabaseConfigured ? [] : demoOrders)
@@ -100,7 +250,7 @@ export function AppProvider({ children }) {
   const [exitScanHistory, setExitScanHistory] = useState([])
   const [budgetLimit, setBudgetLimitState] = useState(0)
   const [shoppingMood, setShoppingMoodState] = useState('balanced')
-  const [faceVerification, setFaceVerification] = useState({ verified: false, at: null })
+  const [faceVerification, setFaceVerification] = useState({ verified: false, at: null, method: null, stableFrames: 0 })
   const [isOffline, setIsOffline] = useState(typeof navigator !== 'undefined' ? !navigator.onLine : false)
   const [loading, setLoading] = useState({
     boot: isSupabaseConfigured,
@@ -197,13 +347,15 @@ export function AppProvider({ children }) {
   const fetchProducts = useCallback(async () => {
     if (!supabase) {
       setProducts(DEMO_PRODUCTS)
+      setRemoteProductIds([])
       return
     }
     setLoading((current) => ({ ...current, products: true }))
     const { data, error } = await supabase.from('products').select('*').eq('is_active', true).order('created_at', { ascending: false })
     setLoading((current) => ({ ...current, products: false }))
     if (error) throw error
-    startTransition(() => setProducts(data || []))
+    setRemoteProductIds((data || []).map((product) => product.id))
+    startTransition(() => setProducts(mergeScannerSampleProducts(data || [])))
   }, [])
 
   const fetchWallet = useCallback(async () => {
@@ -258,6 +410,13 @@ export function AppProvider({ children }) {
     if (error) throw error
     setReceiptScans(data || [])
   }, [user])
+
+  const clearActiveCartState = useCallback(() => {
+    setActiveSession(null)
+    setServerCartItems([])
+    setSharedMembers([])
+    saveOfflineCart([])
+  }, [saveOfflineCart])
 
   const fetchSessionMembers = useCallback(async (sessionId) => {
     if (!supabase || !sessionId) {
@@ -317,24 +476,29 @@ export function AppProvider({ children }) {
     if (!supabase || !user) return demoSession
     const existing = await fetchActiveSession()
     if (existing) return existing
-    const { error } = await supabase.from('shopping_sessions').insert({ user_id: user.id, status: SESSION_STATUS.ACTIVE })
-    if (error) throw error
+    const rpcResult = await supabase.rpc('create_active_shopping_session')
+    if (rpcResult.error) {
+      const { error } = await supabase.from('shopping_sessions').insert({ user_id: user.id, status: SESSION_STATUS.ACTIVE })
+      if (error) throw error
+    }
     const createdSession = await fetchActiveSession()
     if (!createdSession) {
       throw new Error('Shopping session was created but could not be restored. Re-run the Supabase schema and try again.')
     }
     return createdSession
-  }, [fetchActiveSession, fetchSessionMembers, user])
+  }, [fetchActiveSession, user])
 
   const syncOfflineQueue = useCallback(async () => {
     if (!supabase || !user || !offlineCartItems.length || isOffline) return
+    const syncableOfflineItems = offlineCartItems.filter((item) => isSyncableOfflineItem(item, remoteProductIds))
+    if (!syncableOfflineItems.length) return
     setLoading((current) => ({ ...current, sync: true }))
     try {
       const session = await ensureActiveSession()
       const { data: existingItems, error: existingError } = await supabase.from('cart_items').select('*, products(*)').eq('session_id', session.id)
       if (existingError) throw existingError
 
-      for (const offlineItem of offlineCartItems) {
+      for (const offlineItem of syncableOfflineItems) {
         const existing = (existingItems || []).find((item) => item.product_id === offlineItem.product_id)
         if (existing) {
           const { error } = await supabase.from('cart_items').update({ quantity: Number(existing.quantity || 0) + Number(offlineItem.quantity || 0) }).eq('id', existing.id)
@@ -350,19 +514,25 @@ export function AppProvider({ children }) {
         }
       }
 
-      saveOfflineCart([])
+      const preservedBuiltinSamples = offlineCartItems.filter(
+        (item) => isBuiltinScannerSampleProduct(item.products) && !remoteProductIds.includes(item.product_id),
+      )
+      saveOfflineCart(preservedBuiltinSamples)
       await fetchActiveSession()
       toast.success('Offline cart synced successfully')
     } finally {
       setLoading((current) => ({ ...current, sync: false }))
     }
-  }, [ensureActiveSession, fetchActiveSession, isOffline, offlineCartItems, saveOfflineCart, user])
+  }, [ensureActiveSession, fetchActiveSession, isOffline, offlineCartItems, remoteProductIds, saveOfflineCart, user])
 
   const addProductToCart = useCallback(
     async (product, source = 'catalog') => {
       if (!product) return false
 
-      if (isOffline) {
+      const isBuiltinSample = Boolean(product?.metadata?.builtin_sample)
+      const isBuiltinSampleLocalOnly = isBuiltinSample && !remoteProductIds.includes(product.id)
+
+      if (isOffline || isBuiltinSampleLocalOnly) {
         const existing = visibleCartItems.find((item) => item.product_id === product.id)
         const nextQuantity = (existing?.quantity || 0) + 1
         if (nextQuantity > getQuantitySafeStock(product)) {
@@ -383,8 +553,12 @@ export function AppProvider({ children }) {
               ...offlineCartItems,
             ])
         saveOfflineCart(nextOffline)
-        recordScanHistory(product, `${source}-offline`)
-        toast.success(`${product.name} saved offline and will sync automatically`)
+        recordScanHistory(product, isBuiltinSampleLocalOnly ? `${source}-builtin-sample` : `${source}-offline`)
+        toast.success(
+          isBuiltinSampleLocalOnly
+            ? `${product.name} added to cart from built-in scanner samples`
+            : `${product.name} saved offline and will sync automatically`,
+        )
         return true
       }
 
@@ -444,7 +618,7 @@ export function AppProvider({ children }) {
         setLoading((current) => ({ ...current, cart: false }))
       }
     },
-    [ensureActiveSession, fetchActiveSession, isOffline, offlineCartItems, pushNotification, recordHeatmapEvent, recordScanHistory, saveOfflineCart, visibleCartItems],
+    [ensureActiveSession, fetchActiveSession, isOffline, offlineCartItems, pushNotification, recordHeatmapEvent, recordScanHistory, remoteProductIds, saveOfflineCart, visibleCartItems],
   )
 
   const addProductByBarcode = useCallback(
@@ -465,7 +639,9 @@ export function AppProvider({ children }) {
 
       const { data, error } = await supabase.from('products').select('*').eq('is_active', true).limit(500)
       if (error) throw error
-      const matchedProduct = (data || []).find((item) => normalizeBarcode(item.barcode) === normalizedCode)
+      const matchedProduct =
+        (data || []).find((item) => normalizeBarcode(item.barcode) === normalizedCode) ||
+        SCANNER_SAMPLE_PRODUCTS.find((item) => normalizeBarcode(item.barcode) === normalizedCode)
       if (!matchedProduct) {
         toast.error('No product found for that barcode')
         return false
@@ -606,10 +782,18 @@ export function AppProvider({ children }) {
     popup.print()
   }, [])
 
-  const simulateFaceVerification = useCallback(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 1200))
-    setFaceVerification({ verified: true, at: new Date().toISOString() })
-    toast.success('Face ID simulation approved')
+  const resetFaceVerification = useCallback(() => {
+    setFaceVerification({ verified: false, at: null, method: null, stableFrames: 0 })
+  }, [])
+
+  const completeFaceVerification = useCallback((details = {}) => {
+    setFaceVerification({
+      verified: true,
+      at: new Date().toISOString(),
+      method: details.method || 'live-face',
+      stableFrames: Number(details.stableFrames || 0),
+    })
+    toast.success('Live face verification approved')
   }, [])
 
   const checkout = useCallback(
@@ -633,13 +817,14 @@ export function AppProvider({ children }) {
         setLoading((current) => ({ ...current, checkout: true }))
         try {
           await loadRazorpayScript()
-          const { data, error } = await supabase.functions.invoke('razorpay-checkout', {
-            body: {
+          const { data } = await invokeFunctionWithFreshJwt(
+            'razorpay-checkout',
+            {
               action: 'create-order',
               sessionId: activeSession.id,
             },
-          })
-          if (error) throw error
+            'Unable to create the Razorpay order',
+          )
 
           return await new Promise((resolve, reject) => {
             const razorpay = new window.Razorpay({
@@ -668,18 +853,19 @@ export function AppProvider({ children }) {
               },
               handler: async (response) => {
                 try {
-                  const verification = await supabase.functions.invoke('razorpay-checkout', {
-                    body: {
+                  const verification = await invokeFunctionWithFreshJwt(
+                    'razorpay-checkout',
+                    {
                       action: 'verify-payment',
                       sessionId: activeSession.id,
                       razorpayOrderId: response.razorpay_order_id,
                       razorpayPaymentId: response.razorpay_payment_id,
                       razorpaySignature: response.razorpay_signature,
                     },
-                  })
-                  if (verification.error) throw verification.error
-                  saveOfflineCart([])
-                  setFaceVerification({ verified: false, at: null })
+                    'Unable to verify the Razorpay payment',
+                  )
+                  clearActiveCartState()
+                  resetFaceVerification()
                   await Promise.all([fetchActiveSession(), fetchOrders(), fetchWallet(), fetchNotifications(), fetchSubscriptions()])
                   toast.success('Razorpay payment verified successfully')
                   resolve(verification.data)
@@ -712,8 +898,8 @@ export function AppProvider({ children }) {
           payment_reference_in: null,
         })
         if (error) throw error
-        saveOfflineCart([])
-        setFaceVerification({ verified: false, at: null })
+        clearActiveCartState()
+        resetFaceVerification()
         await Promise.all([fetchActiveSession(), fetchOrders(), fetchWallet(), fetchNotifications(), fetchSubscriptions()])
         toast.success(data?.message || 'Payment completed')
         return data
@@ -721,7 +907,7 @@ export function AppProvider({ children }) {
         setLoading((current) => ({ ...current, checkout: false }))
       }
     },
-    [activeSession, faceVerification.verified, fetchActiveSession, fetchNotifications, fetchOrders, fetchSubscriptions, fetchWallet, saveOfflineCart, visibleCartItems],
+    [activeSession, clearActiveCartState, faceVerification.verified, fetchActiveSession, fetchNotifications, fetchOrders, fetchSubscriptions, fetchWallet, resetFaceVerification, visibleCartItems],
   )
 
   const verifySession = useCallback(
@@ -825,7 +1011,8 @@ export function AppProvider({ children }) {
     if (paymentActivityResult.error) throw paymentActivityResult.error
     if (heatmapResult.error) throw heatmapResult.error
     setAdminUsers(usersResult.data || [])
-    setProducts(productsResult.data || [])
+    setRemoteProductIds((productsResult.data || []).map((product) => product.id))
+    setProducts(mergeScannerSampleProducts(productsResult.data || []))
     setOrders(ordersResult.data || [])
     setAdminSessions(sessionsResult.data || [])
     setAdminWalletActivity(walletActivityResult.data || [])
@@ -966,7 +1153,9 @@ export function AppProvider({ children }) {
       const rawHistory = localStorage.getItem(getScanHistoryStorageKey(user?.id))
       const rawOffline = localStorage.getItem(getOfflineCartStorageKey(user?.id))
       setScanHistory(rawHistory ? JSON.parse(rawHistory) : [])
-      setOfflineCartItems(rawOffline ? JSON.parse(rawOffline) : [])
+      const parsedOffline = rawOffline ? JSON.parse(rawOffline).map(migrateLegacyScannerSampleItem) : []
+      setOfflineCartItems(parsedOffline)
+      localStorage.setItem(getOfflineCartStorageKey(user?.id), JSON.stringify(parsedOffline))
     } catch {
       setScanHistory([])
       setOfflineCartItems([])
@@ -1183,7 +1372,8 @@ export function AppProvider({ children }) {
       scanReceiptText,
       addExitScan,
       clearExitScans,
-      simulateFaceVerification,
+      completeFaceVerification,
+      resetFaceVerification,
       syncOfflineQueue,
       recordHeatmapEvent,
       isRazorpayConfigured,
@@ -1250,7 +1440,8 @@ export function AppProvider({ children }) {
       scanReceiptText,
       addExitScan,
       clearExitScans,
-      simulateFaceVerification,
+      completeFaceVerification,
+      resetFaceVerification,
       syncOfflineQueue,
       recordHeatmapEvent,
       isRazorpayConfigured,

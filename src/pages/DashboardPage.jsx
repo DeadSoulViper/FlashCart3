@@ -10,6 +10,15 @@ import { useAuth } from '../hooks/useAuth'
 import { useTheme } from '../hooks/useTheme'
 import { formatCurrency, formatDateTime } from '../lib/format'
 
+const SHOPPING_MODE_OPTIONS = [
+  { value: 'balanced', label: 'Quick Trip' },
+  { value: 'focused', label: 'Work Mode' },
+  { value: 'healthy', label: 'Healthy Basket' },
+  { value: 'comfort', label: 'Comfort Picks' },
+  { value: 'family', label: 'Family Shopping' },
+  { value: 'premium', label: 'Premium Picks' },
+]
+
 function ToneCard({ alert, isDark }) {
   const toneClasses = {
     warning: isDark ? 'border-amber-400/30 bg-amber-400/10 text-amber-100' : 'border-amber-300 bg-amber-50 text-amber-900',
@@ -53,11 +62,9 @@ export default function DashboardPage() {
     achievements,
     analytics,
     budgetInsights,
-    cartItems,
     expenseInsights,
     expressExitEligible,
     faceVerification,
-    favoriteProducts,
     heatmapSummary,
     isOffline,
     joinSharedSession,
@@ -73,7 +80,6 @@ export default function DashboardPage() {
     setShoppingMood,
     shoppingMood,
     sharedMembers,
-    simulateFaceVerification,
     smartAlerts,
     subscriptions,
     syncOfflineQueue,
@@ -160,7 +166,7 @@ export default function DashboardPage() {
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <p className={`text-sm font-medium ${isDark ? 'text-white' : 'text-slate-900'}`}>Group shopping mode</p>
-                    <p className={`mt-1 text-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Share the current QR/session code or join someone else’s cart.</p>
+                    <p className={`mt-1 text-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Share the current QR/session code or join someone else&apos;s cart.</p>
                   </div>
                   <Users2 className="text-cyan-400" size={18} />
                 </div>
@@ -191,10 +197,10 @@ export default function DashboardPage() {
               <div className="flex flex-wrap gap-3">
                 <Link to="/app/catalog" className="primary-button">Scan products</Link>
                 <Link to="/app/cart" className="secondary-button">Review cart</Link>
-                <button type="button" onClick={() => simulateFaceVerification()} className="secondary-button">
+                <Link to="/app/checkout" className="secondary-button">
                   <ScanFace size={16} />
-                  <span>Simulate Face ID</span>
-                </button>
+                  <span>{faceVerification.verified ? 'Face verified' : 'Open face scan'}</span>
+                </Link>
                 {isOffline ? (
                   <button type="button" onClick={() => syncOfflineQueue()} className="secondary-button">
                     <RefreshCcw size={16} />
@@ -215,8 +221,25 @@ export default function DashboardPage() {
             <div className="mt-4 space-y-3">
               {achievements.map((achievement) => (
                 <div key={achievement.id} className={`rounded-[1.25rem] p-4 ${achievement.unlocked ? (isDark ? 'border border-emerald-400/20 bg-emerald-400/10' : 'border border-emerald-200 bg-emerald-50') : innerCard}`}>
-                  <p className={`font-medium ${isDark ? 'text-white' : 'text-slate-900'}`}>{achievement.title}</p>
-                  <p className={`mt-1 text-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>{achievement.description}</p>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className={`font-medium ${isDark ? 'text-white' : 'text-slate-900'}`}>{achievement.title}</p>
+                      <p className={`mt-1 text-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>{achievement.description}</p>
+                    </div>
+                    <span className={`rounded-full px-3 py-1 text-xs font-semibold ${achievement.unlocked ? (isDark ? 'bg-emerald-500/20 text-emerald-100' : 'bg-emerald-100 text-emerald-700') : isDark ? 'bg-white/10 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>
+                      {achievement.unlocked ? 'Unlocked' : 'In progress'}
+                    </span>
+                  </div>
+                  <div className={`mt-4 h-2 rounded-full ${isDark ? 'bg-white/10' : 'bg-slate-200'}`}>
+                    <div
+                      className={`h-2 rounded-full ${achievement.unlocked ? 'bg-gradient-to-r from-emerald-400 to-cyan-400' : 'bg-gradient-to-r from-cyan-400 to-sky-400'}`}
+                      style={{ width: `${Math.max(achievement.progress, 8)}%` }}
+                    />
+                  </div>
+                  <div className="mt-3 flex items-center justify-between gap-3 text-xs">
+                    <span className={isDark ? 'text-slate-300' : 'text-slate-700'}>{achievement.progressLabel}</span>
+                    <span className={isDark ? 'text-cyan-300' : 'text-cyan-700'}>{achievement.reward}</span>
+                  </div>
                 </div>
               ))}
             </div>
@@ -252,14 +275,14 @@ export default function DashboardPage() {
           </div>
           <h3 className={`mt-2 text-xl font-semibold ${isDark ? 'text-white' : 'text-slate-900'}`}>Mood-based recommendations and expense insights</h3>
           <div className="mt-4 flex flex-wrap gap-2">
-            {['balanced', 'focused', 'healthy', 'comfort', 'family', 'premium'].map((mood) => (
+            {SHOPPING_MODE_OPTIONS.map((mood) => (
               <button
-                key={mood}
+                key={mood.value}
                 type="button"
-                onClick={() => setShoppingMood(mood)}
-                className={`rounded-full px-4 py-2 text-sm capitalize ${shoppingMood === mood ? (isDark ? 'bg-cyan-400/15 text-cyan-100' : 'bg-slate-900 text-white') : isDark ? 'border border-white/10 bg-white/5 text-slate-300' : 'border border-amber-200 bg-white text-slate-700'}`}
+                onClick={() => setShoppingMood(mood.value)}
+                className={`rounded-full px-4 py-2 text-sm ${shoppingMood === mood.value ? (isDark ? 'bg-cyan-400/15 text-cyan-100' : 'bg-slate-900 text-white') : isDark ? 'border border-white/10 bg-white/5 text-slate-300' : 'border border-amber-200 bg-white text-slate-700'}`}
               >
-                {mood}
+                {mood.label}
               </button>
             ))}
           </div>

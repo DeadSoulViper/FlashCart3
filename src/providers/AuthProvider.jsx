@@ -33,12 +33,50 @@ function buildFallbackProfile(user) {
   }
 }
 
+async function clearInvalidLocalSession() {
+  if (!supabase) return
+  try {
+    await supabase.auth.signOut({ scope: 'local' })
+  } catch {
+    await supabase.auth.signOut().catch(() => {})
+  }
+}
+
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
   const [user, setUser] = useState(null)
   const [profile, setProfile] = useState(isSupabaseConfigured ? null : demoProfile)
   const [loading, setLoading] = useState(isSupabaseConfigured)
   const [bootError, setBootError] = useState(null)
+
+  async function recoverSession(reason) {
+    if (!supabase) return false
+    try {
+      const { data, error } = await supabase.auth.refreshSession()
+      if (error || !data.session) {
+        await clearInvalidLocalSession()
+        return false
+      }
+
+      setSession(data.session)
+      setUser(data.session.user)
+      try {
+        const nextProfile = await withTimeout(
+          fetchProfile(data.session.user.id),
+          AUTH_BOOT_TIMEOUT_MS,
+          'Profile lookup timed out after session recovery.',
+        )
+        const safeProfile = await enforceProfileAccess(nextProfile || buildFallbackProfile(data.session.user), reason)
+        setProfile(safeProfile)
+      } catch {
+        setProfile(buildFallbackProfile(data.session.user))
+      }
+      return true
+    } catch {
+      await clearInvalidLocalSession()
+      return false
+    }
+  }
 
   async function enforceProfileAccess(nextProfile, messagePrefix = '') {
     if (nextProfile?.is_blocked) {
@@ -64,6 +102,19 @@ export function AuthProvider({ children }) {
       .then(async ({ data, error }) => {
         if (error) throw error
         if (!mounted) return
+        if (data.session?.access_token) {
+          const userCheck = await supabase.auth.getUser(data.session.access_token)
+          if (userCheck.error || !userCheck.data.user) {
+            const recovered = await recoverSession('Recovered session access denied.')
+            if (!mounted) return
+            if (recovered) return
+            setSession(null)
+            setUser(null)
+            setProfile(null)
+            setBootError('Your saved login session was invalid and has been cleared. Please sign in again.')
+            return
+          }
+        }
         setSession(data.session)
         setUser(data.session?.user ?? null)
         if (data.session?.user) {
@@ -89,13 +140,20 @@ export function AuthProvider({ children }) {
           }
         }
       })
-      .catch((error) => {
+      .catch(async (error) => {
         if (!mounted) return
-        setBootError(error.message || 'Unable to restore your session')
+        const recovered = await recoverSession('Recovered session access denied.')
+        if (!mounted) return
+        if (recovered) {
+          setBootError(null)
+          return
+        }
+        const nextMessage = error.message || 'Unable to restore your session'
+        setBootError(nextMessage)
         setSession(null)
         setUser(null)
         setProfile(null)
-        toast.error(error.message || 'Unable to restore your session')
+        toast.error(nextMessage)
       })
       .finally(() => {
         if (mounted) setLoading(false)
@@ -105,6 +163,17 @@ export function AuthProvider({ children }) {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
       setBootError(null)
+      if (nextSession?.access_token) {
+        const userCheck = await supabase.auth.getUser(nextSession.access_token)
+        if (userCheck.error || !userCheck.data.user) {
+          await clearInvalidLocalSession()
+          setBootError('Your login session is invalid for this Supabase project. Please sign in again.')
+          setSession(null)
+          setUser(null)
+          setProfile(null)
+          return
+        }
+      }
       setSession(nextSession)
       setUser(nextSession?.user ?? null)
       if (nextSession?.user) {

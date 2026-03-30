@@ -6,6 +6,15 @@ import BarcodeScanner from '../components/scanner/BarcodeScanner'
 import { useApp } from '../hooks/useApp'
 import { useTheme } from '../hooks/useTheme'
 
+const SHOPPING_MODE_OPTIONS = [
+  { value: 'balanced', label: 'Quick Trip' },
+  { value: 'focused', label: 'Work Mode' },
+  { value: 'healthy', label: 'Healthy Basket' },
+  { value: 'comfort', label: 'Comfort Picks' },
+  { value: 'family', label: 'Family Shopping' },
+  { value: 'premium', label: 'Premium Picks' },
+]
+
 export default function CatalogPage() {
   const { products, addProductToCart, addProductByBarcode, loading, recommendations, saveSubscription, scanHistory, setShoppingMood, shoppingMood, storeNavigation } = useApp()
   const { isDark } = useTheme()
@@ -21,14 +30,35 @@ export default function CatalogPage() {
     }
   }, [])
 
+  const safeProducts = useMemo(
+    () =>
+      Array.isArray(products)
+        ? products.filter((product) => product && typeof product === 'object')
+        : [],
+    [products],
+  )
+
+  const safeRecommendations = useMemo(
+    () =>
+      Array.isArray(recommendations)
+        ? recommendations.filter((product) => product && typeof product === 'object')
+        : [],
+    [recommendations],
+  )
+
+  const safeStoreNavigation = useMemo(() => {
+    if (!storeNavigation || typeof storeNavigation !== 'object') return []
+    return Object.values(storeNavigation).filter((stop) => stop && Array.isArray(stop.items))
+  }, [storeNavigation])
+
   const categories = useMemo(() => {
-    const dynamicCategories = Array.from(new Set(products.map((product) => product.category).filter(Boolean))).sort()
+    const dynamicCategories = Array.from(new Set(safeProducts.map((product) => product.category).filter(Boolean))).sort()
     return ['All', ...dynamicCategories]
-  }, [products])
+  }, [safeProducts])
 
   const filteredProducts = useMemo(() => {
     const search = deferredQuery.toLowerCase().trim()
-    return products.filter((product) => {
+    return safeProducts.filter((product) => {
       const matchesCategory = category === 'All' || product.category === category
       const matchesSearch =
         !search ||
@@ -37,7 +67,7 @@ export default function CatalogPage() {
           .some((value) => value.toLowerCase().includes(search))
       return matchesCategory && matchesSearch
     })
-  }, [products, category, deferredQuery])
+  }, [safeProducts, category, deferredQuery])
 
   const shellCard = isDark ? 'border border-white/10 bg-slate-950/65' : 'border border-amber-200 bg-white/90 shadow-[0_18px_60px_rgba(180,83,9,0.10)]'
   const innerCard = isDark ? 'border border-white/10 bg-white/5' : 'border border-amber-100 bg-[#fffaf3]'
@@ -58,7 +88,7 @@ export default function CatalogPage() {
       const transcript = event.results?.[0]?.[0]?.transcript || ''
       setQuery(transcript)
       const normalized = transcript.toLowerCase().trim()
-      const matchedProduct = products.find((product) => product.name?.toLowerCase().includes(normalized))
+      const matchedProduct = safeProducts.find((product) => product.name?.toLowerCase().includes(normalized))
       if (matchedProduct) {
         await addProductToCart(matchedProduct, 'voice')
         toast.success(`Voice shopping added ${matchedProduct.name}`)
@@ -85,7 +115,7 @@ export default function CatalogPage() {
                 Scan-ready inventory with smart suggestions, clearer stock signals, and voice-assisted shopping
               </h2>
               <p className={`mt-3 text-sm leading-7 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                Browse {products.length} products, search by name or barcode, and let FlashCart guide repeat purchases and live scan decisions.
+                Browse {safeProducts.length} products, search by name or barcode, and let FlashCart guide repeat purchases and live scan decisions.
               </p>
             </div>
 
@@ -107,9 +137,9 @@ export default function CatalogPage() {
                 ))}
               </select>
               <select value={shoppingMood} onChange={(event) => setShoppingMood(event.target.value)} className="auth-input w-full min-w-[200px] flex-[0_1_220px]">
-                {['balanced', 'focused', 'healthy', 'comfort', 'family', 'premium'].map((mood) => (
-                  <option key={mood} value={mood}>
-                    {mood[0].toUpperCase() + mood.slice(1)} mode
+                {SHOPPING_MODE_OPTIONS.map((mood) => (
+                  <option key={mood.value} value={mood.value}>
+                    {mood.label}
                   </option>
                 ))}
               </select>
@@ -119,14 +149,14 @@ export default function CatalogPage() {
               </button>
             </div>
 
-            {recommendations.length ? (
+            {safeRecommendations.length ? (
               <div className={`rounded-[1.75rem] p-5 ${innerCard}`}>
                 <div className="flex items-center gap-2">
                   <Sparkles size={18} className="text-cyan-400" />
                   <p className={`text-sm font-semibold ${isDark ? 'text-white' : 'text-slate-900'}`}>People also bought</p>
                 </div>
                 <div className="mt-4 grid gap-3 lg:grid-cols-2">
-                  {recommendations.slice(0, 4).map((product) => (
+                  {safeRecommendations.slice(0, 4).map((product) => (
                     <button
                       key={product.id}
                       type="button"
@@ -150,7 +180,7 @@ export default function CatalogPage() {
 
           {!filteredProducts.length && !loading.products ? (
             <div className={`mt-8 rounded-[1.75rem] border border-dashed p-8 text-center text-sm ${isDark ? 'border-white/10 bg-white/5 text-slate-400' : 'border-amber-200 bg-[#fffaf3] text-slate-500'}`}>
-              {products.length
+              {safeProducts.length
                 ? 'No products matched your current filters. Try clearing the search or switching back to All categories.'
                 : 'No products are loaded yet. Import the dataset or add products from the admin panel, then refresh the catalog.'}
             </div>
@@ -219,8 +249,8 @@ export default function CatalogPage() {
               <p className={`text-xs uppercase tracking-[0.25em] text-cyan-300`}>Store navigation</p>
             </div>
             <div className="mt-4 space-y-3">
-              {Object.values(storeNavigation).length ? (
-                Object.values(storeNavigation).map((stop) => (
+              {safeStoreNavigation.length ? (
+                safeStoreNavigation.map((stop) => (
                   <div key={`${stop.storeName}-${stop.zone}-${stop.aisle}`} className={`rounded-[1.25rem] p-4 ${innerCard}`}>
                     <div className="flex items-center gap-2">
                       <MapPin size={14} className="text-cyan-400" />

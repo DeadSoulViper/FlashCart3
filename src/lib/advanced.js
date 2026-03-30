@@ -207,38 +207,61 @@ export function buildExpenseInsights(orders = [], totals = { totalAmount: 0 }, b
 }
 
 export function buildAchievements(orders = [], rewardPoints = 0, scanHistory = []) {
-  return [
+  const totalSavings = orders.reduce(
+    (sum, order) =>
+      sum +
+      (order.cart_items || []).reduce((itemSum, item) => itemSum + getProductSavings(item.products) * toNumber(item.quantity), 0),
+    0,
+  )
+
+  const definitions = [
     {
       id: 'first-order',
       title: 'First frictionless checkout',
-      unlocked: orders.length >= 1,
       description: 'Complete your first FlashCart payment.',
+      current: orders.length,
+      target: 1,
+      reward: '+25 starter points',
+      formatter: (value) => `${Math.min(value, 1)}/1 checkout`,
     },
     {
       id: 'scanner-pro',
       title: 'Scanner pro',
-      unlocked: scanHistory.length >= 10,
       description: 'Scan 10 products using camera, barcode, or image.',
+      current: scanHistory.length,
+      target: 10,
+      reward: '+40 scanner points',
+      formatter: (value) => `${Math.min(value, 10)}/10 scans`,
     },
     {
       id: 'saver',
       title: 'Savings hunter',
-      unlocked:
-        orders.reduce(
-          (sum, order) =>
-            sum +
-            (order.cart_items || []).reduce((itemSum, item) => itemSum + getProductSavings(item.products) * toNumber(item.quantity), 0),
-          0,
-        ) >= 500,
       description: 'Save INR 500 or more across your trips.',
+      current: totalSavings,
+      target: 500,
+      reward: '+50 savings points',
+      formatter: (value) => `Saved INR ${Math.min(value, 500).toFixed(0)} / 500`,
     },
     {
       id: 'rewards',
       title: 'Reward runner',
-      unlocked: rewardPoints >= 100,
       description: 'Earn 100 Flash points.',
+      current: rewardPoints,
+      target: 100,
+      reward: 'Unlock loyalty tier 1',
+      formatter: (value) => `${Math.min(value, 100)} / 100 points`,
     },
   ]
+
+  return definitions.map((achievement) => {
+    const progress = achievement.target > 0 ? Math.min((achievement.current / achievement.target) * 100, 100) : 0
+    return {
+      ...achievement,
+      unlocked: achievement.current >= achievement.target,
+      progress,
+      progressLabel: achievement.formatter(achievement.current),
+    }
+  })
 }
 
 export function buildRestockReminders(orders = [], subscriptions = []) {
